@@ -36,6 +36,12 @@ The rebuilt New Signal form (channel, direction, pair, entry or zone, TP1 to TP6
 
 ➡️ See [`trade-room-signals/README.md`](trade-room-signals/README.md) for install steps, or paste [`trade-room-signals/LOVABLE_PROMPT.md`](trade-room-signals/LOVABLE_PROMPT.md) into Lovable.
 
+## VT Fib Zones indicator
+
+A one-click Fibonacci retracement for TradingView. Click near a swing low and it snaps to the wick, finds the swing high, and draws the Beginner Zone (0.382 – 0.618), the levels and the 1.272 / 1.618 / 2.618 extension targets. Presets for the Golden, Strong Trend and Deep zones are included.
+
+➡️ See [`indicators/vt-fib-zones/README.md`](indicators/vt-fib-zones/README.md) for install steps.
+
 ## Onboarding app
 
 The PACT web app (Next.js + Supabase) is in `apps/web`, with shared logic in `packages/core`.

@@ -1,0 +1,296 @@
+// VT Fib Zones: a one-click Fibonacci retracement for VT Impact (vtimpact.com).
+//
+// Click once near a swing low (or a swing high). The magnet snaps to the real wick, the script
+// finds the swing at the other end of the move, then draws the zone, the levels and the extension
+// targets. You no longer drag the Fibonacci tool from wick to wick yourself.
+//
+// The same rules are in vt-fib-zones.js, with tests. Levels describe where price has been and are
+// not a forecast. Nothing here is financial advice.
+
+//@version=6
+indicator("VT Fib Zones", "VT Fib Zones", overlay = true, max_lines_count = 100, max_labels_count = 100, max_boxes_count = 10, max_bars_back = 500)
+
+// ───────────────────────────── Inputs ─────────────────────────────
+
+grpA = "Click point"
+clickTime  = input.time(timestamp("2021-01-01T00:00:00"), "Swing to start from", confirm = true, inline = "click", group = grpA, tooltip = "When you add the script, click once on or near the swing low (or swing high). To move it later, drag the marker on the chart, or open the settings and click Reset points.")
+clickPrice = input.price(0.0, "", confirm = true, inline = "click", group = grpA)
+direction  = input.string("Auto", "Direction", options = ["Auto", "Up: I clicked a swing low", "Down: I clicked a swing high"], group = grpA, tooltip = "Auto: a click nearer the lows anchors on a swing low and looks for the swing high after it. A click nearer the highs does the reverse.")
+snapBars   = input.int(5, "Magnet: snap within ± bars", minval = 0, maxval = 100, group = grpA, tooltip = "Finds the real wick within this many bars either side of your click, so your click doesn't have to be exact. Set it to 0 to use exactly the bar you clicked.")
+
+grpS = "Finding the other swing"
+swingMode   = input.string("Major swing", "Swing to use", options = ["Major swing", "Furthest price so far"], group = grpS, tooltip = "Major swing: the first high (or low) after your click that price clearly pulled back from. Furthest price so far: follows the move to its latest extreme.")
+minPull     = input.float(23.6, "Major swing: pullback needed (% of the move)", minval = 1, maxval = 100, step = 0.1, group = grpS)
+confirmBars = input.int(5, "Major swing: bars with no new extreme", minval = 1, maxval = 100, group = grpS)
+minLegAtr   = input.float(2.0, "Major swing: smallest move (× ATR 14)", minval = 0, maxval = 50, step = 0.5, group = grpS, tooltip = "Ignores tiny bounces right after your click. The move must be at least this many ATRs long before a pullback can end it.")
+stopOnBreak = input.bool(true, "Stop if a candle closes beyond the click point", group = grpS)
+
+grpZ = "Zone"
+preset   = input.string("Beginner Zone (0.382 – 0.618)", "Preset", options = ["Beginner Zone (0.382 – 0.618)", "Golden Zone (0.5 – 0.618)", "Strong Trend Zone (0.236 – 0.382)", "Deep Zone (0.618 – 0.786)", "Custom"], group = grpZ, tooltip = "Beginner: the zone where price most often turns. Golden: the classic 0.5 – 0.618. Strong Trend: the shallow zone, best in strong trends. Deep: for slower, deeper pullbacks.")
+customA  = input.float(0.382, "Custom zone from", minval = 0, maxval = 1, step = 0.001, inline = "custom", group = grpZ)
+customB  = input.float(0.618, "to", minval = 0, maxval = 1, step = 0.001, inline = "custom", group = grpZ)
+zoneFill = input.color(color.new(#F48FB1, 75), "Zone fill", inline = "zc", group = grpZ)
+zoneEdge = input.color(#7E57C2, "Zone edges", inline = "zc", group = grpZ)
+
+grpL = "Retracement levels (0 and 1 are always drawn)"
+show236  = input.bool(false, "0.236", inline = "l1", group = grpL)
+show382  = input.bool(false, "0.382", inline = "l1", group = grpL)
+show500  = input.bool(false, "0.5", inline = "l1", group = grpL)
+show618  = input.bool(false, "0.618", inline = "l2", group = grpL)
+show786  = input.bool(true, "0.786", inline = "l2", group = grpL)
+levelCol = input.color(#FF9800, "Level colour", group = grpL)
+baseCol  = input.color(#9E9E9E, "0 and 1 colour", group = grpL)
+
+grpE = "Extension targets (past the swing)"
+showE1272 = input.bool(true, "1.272", inline = "e", group = grpE)
+showE1618 = input.bool(true, "1.618", inline = "e", group = grpE)
+showE2618 = input.bool(true, "2.618 (parabolic)", inline = "e", group = grpE)
+extCol    = input.color(#26A69A, "Extension colour", group = grpE)
+
+grpD = "Display"
+extendBars = input.int(30, "Extend levels right (bars)", minval = 0, maxval = 400, group = grpD)
+showPrices = input.bool(true, "Show prices on labels", group = grpD)
+showSwings = input.bool(true, "Label the two swings", group = grpD)
+showLink   = input.bool(true, "Dotted line between the swings", group = grpD)
+lineWidth  = input.int(1, "Line width", minval = 1, maxval = 4, group = grpD)
+
+// ───────────────────────────── Record bars from the click on ─────────────────────────────
+// Only the bars from just before the click onward are kept, so a click far back in history works.
+
+var int clickIdx = na
+var int startIdx = na
+var bool overflow = false
+var array<float> hs = array.new<float>()
+var array<float> ls = array.new<float>()
+var array<float> cs = array.new<float>()
+var array<float> ats = array.new<float>()
+
+atrNow = ta.atr(14)
+
+if na(clickIdx) and time >= clickTime
+    clickIdx := bar_index
+    back = math.min(snapBars, bar_index)
+    startIdx := bar_index - back
+    i = back
+    while i >= 1
+        hs.push(high[i])
+        ls.push(low[i])
+        cs.push(close[i])
+        ats.push(nz(atrNow[i]))
+        i -= 1
+
+if not na(clickIdx) and not overflow
+    if hs.size() >= 95000
+        overflow := true
+    else
+        hs.push(high)
+        ls.push(low)
+        cs.push(close)
+        ats.push(nz(atrNow))
+
+// Everything below works in "up" terms: the anchor is a low and the swing is a high. For a down
+// move the prices are negated, so the same code finds a high and then the lowest low after it.
+anchorSide(int j, bool up) => up ? ls.get(j) : -hs.get(j)
+swingSide(int j, bool up) => up ? hs.get(j) : -ls.get(j)
+
+// Retracement r of a move that ended at `swing`: 0 is the swing, 1 is the click point.
+retrace(float swing, float legSize, float r) => swing - r * legSize
+
+// ───────────────────────────── Drawing helpers ─────────────────────────────
+
+var array<line> drawnLines = array.new<line>()
+var array<label> drawnLabels = array.new<label>()
+var box zoneBox = na
+
+fmt(float price) => str.tostring(price, format.mintick)
+
+drawLevel(float price, string name, color col, int x1, int x2, string style) =>
+    drawnLines.push(line.new(x1, price, x2, price, color = col, width = lineWidth, style = style))
+    drawnLabels.push(label.new(x2, price, showPrices ? name + " (" + fmt(price) + ")" : name, style = label.style_label_left, color = color.new(col, 15), textcolor = color.white, size = size.small))
+
+addRatio(array<float> arr, float r) =>
+    bool seen = false
+    for x in arr
+        if math.abs(x - r) < 1e-9
+            seen := true
+    if not seen
+        arr.push(r)
+
+// Shared with the alert conditions below.
+var bool  gUp = true
+var float gZoneTop = na
+var float gZoneBot = na
+var float gAnchor = na
+var float gExt = na
+
+// ───────────────────────────── Find the swings and draw ─────────────────────────────
+
+if barstate.islast
+    for l in drawnLines
+        l.delete()
+    drawnLines.clear()
+    for lb in drawnLabels
+        lb.delete()
+    drawnLabels.clear()
+    if not na(zoneBox)
+        zoneBox.delete()
+    gZoneTop := na
+    gZoneBot := na
+    gAnchor := na
+    gExt := na
+
+    n = hs.size()
+    if na(clickIdx) or n == 0
+        drawnLabels.push(label.new(bar_index, high, "VT Fib Zones: the click point is after the last bar. Drag it back onto the chart.", style = label.style_label_down, color = color.new(color.gray, 20), textcolor = color.white, size = size.small))
+    else
+        cj = clickIdx - startIdx
+        winFrom = math.max(0, cj - snapBars)
+        winTo = math.min(n - 1, cj + snapBars)
+
+        // Direction: Auto compares the click with the nearest high and low.
+        bool up = true
+        if direction == "Auto"
+            if clickPrice > 0
+                float lo = ls.get(winFrom)
+                float hi = hs.get(winFrom)
+                w = winFrom + 1
+                while w <= winTo
+                    lo := math.min(lo, ls.get(w))
+                    hi := math.max(hi, hs.get(w))
+                    w += 1
+                up := math.abs(clickPrice - lo) <= math.abs(hi - clickPrice)
+        else
+            up := direction == "Up: I clicked a swing low"
+        s = up ? 1.0 : -1.0
+
+        // The magnet: the most extreme wick within snapBars of the click.
+        int aJ = winFrom
+        float aV = anchorSide(winFrom, up)
+        j = winFrom + 1
+        while j <= winTo
+            if anchorSide(j, up) < aV
+                aV := anchorSide(j, up)
+                aJ := j
+            j += 1
+
+        // Walk forward to find the other end of the move.
+        minLeg = minLegAtr * ats.get(aJ)
+        int bJ = aJ
+        float bV = swingSide(aJ, up)
+        float deepest = na
+        bool confirmed = false
+        bool broken = false
+        k = aJ + 1
+        while k < n
+            if stopOnBreak and s * cs.get(k) < aV
+                broken := true
+                break
+            if swingSide(k, up) > bV
+                bV := swingSide(k, up)
+                bJ := k
+                deepest := na
+            else
+                deepest := na(deepest) ? anchorSide(k, up) : math.min(deepest, anchorSide(k, up))
+                if swingMode == "Major swing"
+                    leg = bV - aV
+                    if leg > 0 and leg >= minLeg and k - bJ >= confirmBars and bV - deepest >= minPull / 100 * leg
+                        confirmed := true
+                        break
+            k += 1
+
+        A = s * aV
+        B = s * bV
+        aIdx = startIdx + aJ
+        bIdx = startIdx + bJ
+        x2 = bar_index + extendBars
+
+        if bJ == aJ
+            drawnLabels.push(label.new(aIdx, A, "VT Fib Zones: waiting for price to move away from the click point.", style = up ? label.style_label_up : label.style_label_down, color = color.new(color.gray, 20), textcolor = color.white, size = size.small))
+        else
+            legSize = B - A
+
+            // Zone
+            float zA = 0.382
+            float zB = 0.618
+            string zName = "Beginner Zone"
+            switch preset
+                "Golden Zone (0.5 – 0.618)" =>
+                    zA := 0.5
+                    zB := 0.618
+                    zName := "Golden Zone"
+                "Strong Trend Zone (0.236 – 0.382)" =>
+                    zA := 0.236
+                    zB := 0.382
+                    zName := "Strong Trend Zone"
+                "Deep Zone (0.618 – 0.786)" =>
+                    zA := 0.618
+                    zB := 0.786
+                    zName := "Deep Zone"
+                "Custom" =>
+                    zA := customA
+                    zB := customB
+                    zName := "Custom Zone"
+            zTop = math.max(retrace(B, legSize, zA), retrace(B, legSize, zB))
+            zBot = math.min(retrace(B, legSize, zA), retrace(B, legSize, zB))
+            zoneBox := box.new(bIdx, zTop, x2, zBot, border_color = color(na), bgcolor = zoneFill, text = zName, text_size = size.small, text_color = zoneEdge, text_halign = text.align_center, text_valign = text.align_center)
+
+            // Retracement levels: 0 and 1, the zone edges, then any extra levels switched on.
+            ratios = array.new<float>()
+            addRatio(ratios, 0.0)
+            addRatio(ratios, 1.0)
+            addRatio(ratios, zA)
+            addRatio(ratios, zB)
+            if show236
+                addRatio(ratios, 0.236)
+            if show382
+                addRatio(ratios, 0.382)
+            if show500
+                addRatio(ratios, 0.5)
+            if show618
+                addRatio(ratios, 0.618)
+            if show786
+                addRatio(ratios, 0.786)
+            for r in ratios
+                isBase = r == 0.0 or r == 1.0
+                isEdge = math.abs(r - zA) < 1e-9 or math.abs(r - zB) < 1e-9
+                col = isBase ? baseCol : isEdge ? zoneEdge : levelCol
+                drawLevel(retrace(B, legSize, r), str.tostring(r), col, aIdx, x2, line.style_solid)
+
+            // Extension targets, measured from the click point past the swing.
+            exts = array.new<float>()
+            if showE1272
+                exts.push(1.272)
+            if showE1618
+                exts.push(1.618)
+            if showE2618
+                exts.push(2.618)
+            for e in exts
+                drawLevel(A + e * legSize, "Ext " + str.tostring(e), extCol, aIdx, x2, line.style_dashed)
+
+            // The two swings.
+            if showLink
+                drawnLines.push(line.new(aIdx, A, bIdx, B, color = color.new(baseCol, 30), width = 1, style = line.style_dotted))
+            if showSwings
+                aName = up ? "Swing Low" : "Swing High"
+                bName = (up ? "Swing High" : "Swing Low") + (confirmed ? "" : broken ? " (search stopped)" : " (still forming)")
+                drawnLabels.push(label.new(aIdx, A, aName, style = up ? label.style_label_up : label.style_label_down, color = color(na), textcolor = baseCol, size = size.small))
+                drawnLabels.push(label.new(bIdx, B, bName, style = up ? label.style_label_down : label.style_label_up, color = color(na), textcolor = baseCol, size = size.small))
+            if overflow
+                drawnLabels.push(label.new(bar_index, B, "VT Fib Zones: too many bars since the click. Move the click point closer.", style = label.style_label_left, color = color.new(color.gray, 20), textcolor = color.white, size = size.small))
+
+            gUp := up
+            gZoneTop := zTop
+            gZoneBot := zBot
+            gAnchor := A
+            gExt := showE1618 ? A + 1.618 * legSize : showE1272 ? A + 1.272 * legSize : showE2618 ? A + 2.618 * legSize : na
+
+// ───────────────────────────── Alerts ─────────────────────────────
+
+touchesZone(float h, float l) => not na(gZoneTop) and h >= gZoneBot and l <= gZoneTop
+enteredZone = touchesZone(high, low) and not touchesZone(high[1], low[1])
+hitTarget   = not na(gExt) and (gUp ? high >= gExt and high[1] < gExt : low <= gExt and low[1] > gExt)
+invalidated = not na(gAnchor) and (gUp ? close < gAnchor and close[1] >= gAnchor : close > gAnchor and close[1] <= gAnchor)
+
+alertcondition(enteredZone, "Price entered the zone", "{{ticker}}: price entered the VT Fib zone")
+alertcondition(hitTarget, "Extension target hit", "{{ticker}}: price reached the VT Fib extension target")
+alertcondition(invalidated, "Click point broken", "{{ticker}}: price closed beyond the VT Fib click point")
