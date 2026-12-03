@@ -815,30 +815,26 @@ if barstate.islast and showBias and not compactUI
 var array<int> cycStarts = array.new<int>()
 
 pruneOld(int cutoff) =>
-    int i = 0
-    while i < gLines.size()
-        line l = gLines.get(i)
-        if l.get_x2() < cutoff
-            l.delete()
-            gLines.remove(i)
-        else
-            i += 1
-    i := 0
-    while i < gLabels.size()
-        label lb = gLabels.get(i)
-        if lb.get_x() < cutoff
-            lb.delete()
-            gLabels.remove(i)
-        else
-            i += 1
-    i := 0
-    while i < gBoxes.size()
-        box b = gBoxes.get(i)
-        if b.get_right() < cutoff
-            b.delete()
-            gBoxes.remove(i)
-        else
-            i += 1
+    // Walk backwards so removing an item doesn't skip the next one
+    if gLines.size() > 0
+        for i = gLines.size() - 1 to 0
+            line l = gLines.get(i)
+            if l.get_x2() < cutoff
+                l.delete()
+                gLines.remove(i)
+    if gLabels.size() > 0
+        for i = gLabels.size() - 1 to 0
+            label lb = gLabels.get(i)
+            if lb.get_x() < cutoff
+                lb.delete()
+                gLabels.remove(i)
+    if gBoxes.size() > 0
+        for i = gBoxes.size() - 1 to 0
+            box bx = gBoxes.get(i)
+            if bx.get_right() < cutoff
+                bx.delete()
+                gBoxes.remove(i)
+    true
 
 if keepCyc > 0 and not na(bId) and (na(bId[1]) or bId != bId[1])
     cycStarts.push(time)
