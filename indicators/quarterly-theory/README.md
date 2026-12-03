@@ -42,6 +42,12 @@ All times are New York time. The trading day starts at 18:00.
 
   There is at most one setup per quarter of the cycle above (per 90 minutes on 5m). A setup is dropped if the SSMT is cancelled or the true opens stop agreeing before it confirms. Each one has "SELL setup" and "BUY setup" alerts.
 
+## Keeping the chart clean
+
+- **Keep history (cycles)**, default 2: only the current cycle and the one before it stay on the chart. On 5m that's the last two 90-minute cycles. Older boxes, lines, SSMTs and setups are removed. Set it to 0 to keep everything.
+- **Clean labels**, on by default: short labels (pQ4 O / pQ4 C) and a one-line bias panel showing the bias and the score. Hover it for details, or turn this off for the full breakdown.
+- Prices in labels and the SSMT check table are off by default.
+
 ## Adaptive mode (default)
 
 The chart timeframe picks one cycle. Only that cycle's quarter boxes, true open and previous Q4 open/close are drawn. Nothing from other cycles is shown.

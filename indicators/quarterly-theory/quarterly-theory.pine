@@ -25,6 +25,8 @@ G_GEN = "General"
 mode      = input.string("Adaptive", "Mode", options = ["Adaptive", "Manual"], group = G_GEN, tooltip = "Adaptive: the chart timeframe picks ONE cycle, and only that cycle's quarter boxes, true open and previous Q4 open/close are drawn.\n1m-5m = 90 Minute\n6m-15m = Session (6H)\n16m-1H = Daily\n2H-4H = Weekly\n5H-1D = Monthly\nabove 1D = Yearly\n\nManual: every cycle switched on below is drawn, and the boxes follow 'Box cycle'.")
 tz        = input.string("America/New_York", "Timezone", group = G_GEN, tooltip = "Quarterly Theory uses New York time. Leave this unless you know you need another.")
 lookback  = input.int(10, "Intraday history (days)", minval = 1, maxval = 120, group = G_GEN, tooltip = "How many days back to draw the Daily, Session and 90-minute cycles and the intraday boxes. Yearly, monthly and weekly opens are always drawn.")
+keepCyc   = input.int(2, "Keep history (cycles)", minval = 0, maxval = 50, group = G_GEN, tooltip = "Declutter: only the current cycle and the ones before it are kept on the chart (on 5m, 2 = the current and previous 90-minute cycle). Everything older is removed. 0 = keep everything within the day limit above.")
+compactUI = input.bool(true, "Clean labels", group = G_GEN, tooltip = "Shorter labels (e.g. 'pQ4 O' instead of 'Prev 90m Q4 O') and a one-line bias panel.")
 autoHide  = input.bool(true, "Hide cycles too small for the chart timeframe (Manual)", group = G_GEN, tooltip = "Manual mode only. For example, 90-minute cycles are hidden above 5m and Daily cycles above 1H.")
 
 G_BOX = "Quarter boxes"
@@ -57,7 +59,7 @@ showT90  = input.bool(true, "T90  True 90-Minute Open", inline = "t9", group = G
 cT90     = input.color(#787b86, "", inline = "t9", group = G_TO)
 toWidth  = input.int(1, "Line width", minval = 1, maxval = 4, group = G_TO)
 toStyleS = input.string("Dotted", "Line style", options = ["Solid", "Dashed", "Dotted"], group = G_TO)
-toPrice  = input.bool(true, "Show price in labels", group = G_TO)
+toPrice  = input.bool(false, "Show price in labels", group = G_TO)
 
 G_Q4 = "Previous Q4 open / close"
 pq4Y      = input.bool(true, "Yearly", inline = "p1", group = G_Q4)
@@ -84,7 +86,7 @@ inv3      = input.bool(false, "Invert", inline = "s3", group = G_SMT)
 smtBullC  = input.color(#4caf50, "Bullish", inline = "sc", group = G_SMT)
 smtBearC  = input.color(#f44336, "Bearish", inline = "sc", group = G_SMT)
 smtMin    = input.int(2, "Symbols that must disagree", minval = 1, maxval = 3, group = G_SMT, tooltip = "How many of the enabled comparison symbols must disagree with the chart before an SMT is marked. If fewer symbols are available (e.g. EURUSD only has GBPUSD), all of them must disagree.")
-showSmtTbl = input.bool(true, "Show SSMT check table", group = G_SMT, tooltip = "Bottom-right table showing, for the current quarter, each symbol's previous quarter high/low, this quarter's high/low so far, and whether it has taken the level. Hover any SMT label for the same numbers at that SMT.")
+showSmtTbl = input.bool(false, "Show SSMT check table", group = G_SMT, tooltip = "Bottom-right table showing, for the current quarter, each symbol's previous quarter high/low, this quarter's high/low so far, and whether it has taken the level. Hover any SMT label for the same numbers at that SMT.")
 ssmtUp    = input.bool(true, "Also run SSMT on the cycle above", group = G_SMT, tooltip = "Drawn dashed and thicker, labelled with the quarter size: on 5m 'SSMT 90m' (the session's 90-minute quarters), on 15m 'SSMT 6H' (the daily sessions), on 1H 'SSMT Day', on 4H 'SSMT Week', on 1D 'SSMT Qtr'.")
 smtRemove = input.bool(true, "Remove an SMT if every symbol ends up agreeing later in the quarter", group = G_SMT)
 
@@ -112,6 +114,21 @@ fmt(string name, float p) =>
 
 qColor(int q) =>
     q == 0 ? q1Col : q == 1 ? q2Col : q == 2 ? q3Col : q4Col
+
+// Every drawing is registered so old ones can be cleared (see "Keep history")
+var array<line>  gLines  = array.new<line>()
+var array<label> gLabels = array.new<label>()
+var array<box>   gBoxes  = array.new<box>()
+
+regL(line l) =>
+    gLines.push(l)
+    l
+regLb(label l) =>
+    gLabels.push(l)
+    l
+regB(box b) =>
+    gBoxes.push(b)
+    b
 
 // ───────────────────────────── Time maths ─────────────────────────────
 // Shift by 6 hours so the trading day (18:00 NY) starts at 00:00 of its own date.
@@ -190,10 +207,10 @@ method run(Cycle c, int id, int q, bool draw, bool showTO, string toName, color 
         c.pol  := na
         c.pcl  := na
         if draw and showPQ4 and not na(c.q4o)
-            c.po  := line.new(c.q4t, c.q4o, time_close, c.q4o, xloc.bar_time, color = pq4OCol, style = pq4Style)
-            c.pc  := line.new(c.q4t, c.q4c, time_close, c.q4c, xloc.bar_time, color = pq4CCol, style = pq4Style)
-            c.pol := label.new(time_close, c.q4o, fmt("Prev " + c.tag + " Q4 O", c.q4o), xloc.bar_time, color = color(na), style = label.style_label_left, textcolor = pq4OCol, size = size.small)
-            c.pcl := label.new(time_close, c.q4c, fmt("Prev " + c.tag + " Q4 C", c.q4c), xloc.bar_time, color = color(na), style = label.style_label_left, textcolor = pq4CCol, size = size.small)
+            c.po  := regL(line.new(c.q4t, c.q4o, time_close, c.q4o, xloc.bar_time, color = pq4OCol, style = pq4Style))
+            c.pc  := regL(line.new(c.q4t, c.q4c, time_close, c.q4c, xloc.bar_time, color = pq4CCol, style = pq4Style))
+            c.pol := regLb(label.new(time_close, c.q4o, fmt(compactUI ? "pQ4 O" : "Prev " + c.tag + " Q4 O", c.q4o), xloc.bar_time, color = color(na), style = label.style_label_left, textcolor = pq4OCol, size = size.small))
+            c.pcl := regLb(label.new(time_close, c.q4c, fmt(compactUI ? "pQ4 C" : "Prev " + c.tag + " Q4 C", c.q4c), xloc.bar_time, color = color(na), style = label.style_label_left, textcolor = pq4CCol, size = size.small))
         c.q4o := na
         c.q4c := na
         c.q4t := na
@@ -212,8 +229,8 @@ method run(Cycle c, int id, int q, bool draw, bool showTO, string toName, color 
         c.toPx := open
         c.toNm := toName
     if newQ and q == 1 and draw and showTO
-        c.toLn := line.new(time, open, time_close, open, xloc.bar_time, color = toCol, style = toStyle, width = toWidth)
-        c.toLb := label.new(time_close, open, fmt(toName, open), xloc.bar_time, color = color(na), style = label.style_label_left, textcolor = toCol, size = size.small)
+        c.toLn := regL(line.new(time, open, time_close, open, xloc.bar_time, color = toCol, style = toStyle, width = toWidth))
+        c.toLb := regLb(label.new(time_close, open, fmt(toName, open), xloc.bar_time, color = color(na), style = label.style_label_left, textcolor = toCol, size = size.small))
 
     // Extend live lines to the current bar until the cycle ends
     if not na(c.toLn)
@@ -279,11 +296,11 @@ if bDraw
     bool nq = nc or bQ != bs.q
     if nq
         color qc = qColor(bQ)
-        bs.qb := box.new(time, high, time_close, low, xloc = xloc.bar_time, border_color = boxBorder ? color.new(qc, 40) : color(na), bgcolor = qc)
+        bs.qb := regB(box.new(time, high, time_close, low, xloc = xloc.bar_time, border_color = boxBorder ? color.new(qc, 40) : color(na), bgcolor = qc))
         if showV
-            line.new(time, low, time, high, xloc.bar_time, extend.both, vCol, vStyle)
+            regL(line.new(time, low, time, high, xloc.bar_time, extend.both, vCol, vStyle))
         string qName = bc == "Weekly" and bQ == 4 ? "Fri" : "Q" + str.tostring(bQ + 1)
-        bs.ql := showQLbl ? label.new(time, high, qName, xloc.bar_time, color = color(na), style = label.style_label_lower_left, textcolor = qLblCol, size = size.small) : na
+        bs.ql := showQLbl ? regLb(label.new(time, high, qName, xloc.bar_time, color = color(na), style = label.style_label_lower_left, textcolor = qLblCol, size = size.small)) : na
     else
         bs.qb.set_top(math.max(bs.qb.get_top(), high))
         bs.qb.set_bottom(math.min(bs.qb.get_bottom(), low))
@@ -292,7 +309,7 @@ if bDraw
             bs.ql.set_y(bs.qb.get_top())
     if showOut
         if nc
-            bs.ob := box.new(time, high, time_close, low, xloc = xloc.bar_time, border_color = outCol, border_style = line.style_dashed, bgcolor = color(na))
+            bs.ob := regB(box.new(time, high, time_close, low, xloc = xloc.bar_time, border_color = outCol, border_style = line.style_dashed, bgcolor = color(na)))
         else if not na(bs.ob)
             bs.ob.set_top(math.max(bs.ob.get_top(), high))
             bs.ob.set_bottom(math.min(bs.ob.get_bottom(), low))
@@ -516,8 +533,8 @@ method step(Smt sm, int cid, int cq, bool on, bool draw, string tag, string lSty
                     if sm.lastBearEnd == sm.pAHT and not na(sm.lastBearLn)
                         sm.lastBearLn.delete()
                         sm.lastBearLb.delete()
-                    sm.bearLn := line.new(sm.pAHT, sm.pAH, sm.aHT, sm.aH, xloc.bar_time, color = smtBearC, width = lWidth, style = lStyle)
-                    sm.bearLb := label.new(sm.aHT, sm.aH, tag, xloc.bar_time, color = color(na), style = label.style_label_down, textcolor = smtBearC, size = size.small, tooltip = tag + ": " + (aUp ? syminfo.ticker + " took the previous quarter high. Did not: " + bearWho : bearWho + " took the previous quarter high. " + syminfo.ticker + " did not.") + "\n\n" + bearDet)
+                    sm.bearLn := regL(line.new(sm.pAHT, sm.pAH, sm.aHT, sm.aH, xloc.bar_time, color = smtBearC, width = lWidth, style = lStyle))
+                    sm.bearLb := regLb(label.new(sm.aHT, sm.aH, tag, xloc.bar_time, color = color(na), style = label.style_label_down, textcolor = smtBearC, size = size.small, tooltip = tag + ": " + (aUp ? syminfo.ticker + " took the previous quarter high. Did not: " + bearWho : bearWho + " took the previous quarter high. " + syminfo.ticker + " did not.") + "\n\n" + bearDet))
                     sm.lastBearLn  := sm.bearLn
                     sm.lastBearLb  := sm.bearLb
                     sm.lastBearEnd := sm.aHT
@@ -557,8 +574,8 @@ method step(Smt sm, int cid, int cq, bool on, bool draw, string tag, string lSty
                     if sm.lastBullEnd == sm.pALT and not na(sm.lastBullLn)
                         sm.lastBullLn.delete()
                         sm.lastBullLb.delete()
-                    sm.bullLn := line.new(sm.pALT, sm.pAL, sm.aLT, sm.aL, xloc.bar_time, color = smtBullC, width = lWidth, style = lStyle)
-                    sm.bullLb := label.new(sm.aLT, sm.aL, tag, xloc.bar_time, color = color(na), style = label.style_label_up, textcolor = smtBullC, size = size.small, tooltip = tag + ": " + (aDn ? syminfo.ticker + " took the previous quarter low. Did not: " + bullWho : bullWho + " took the previous quarter low. " + syminfo.ticker + " did not.") + "\n\n" + bullDet)
+                    sm.bullLn := regL(line.new(sm.pALT, sm.pAL, sm.aLT, sm.aL, xloc.bar_time, color = smtBullC, width = lWidth, style = lStyle))
+                    sm.bullLb := regLb(label.new(sm.aLT, sm.aL, tag, xloc.bar_time, color = color(na), style = label.style_label_up, textcolor = smtBullC, size = size.small, tooltip = tag + ": " + (aDn ? syminfo.ticker + " took the previous quarter low. Did not: " + bullWho : bullWho + " took the previous quarter low. " + syminfo.ticker + " did not.") + "\n\n" + bullDet))
                     sm.lastBullLn  := sm.bullLn
                     sm.lastBullLb  := sm.bullLb
                     sm.lastBullEnd := sm.aLT
@@ -602,7 +619,7 @@ int pcQ = switch bc
     => na
 string pcTag = "SSMT " + (bc == "90 Minute" ? "90m" : bc == "Session (6H)" ? "6H" : bc == "Daily" ? "Day" : bc == "Weekly" ? "Week" : "Qtr")
 var Smt smUp = Smt.new(bH = array.new<float>(3, na), bL = array.new<float>(3, na), pBH = array.new<float>(3, na), pBL = array.new<float>(3, na))
-[upBear, upBull, newBearUp, newBullUp, upNeed] = smUp.step(pcId, pcQ, showSMT and ssmtUp, bDraw, pcTag, line.style_dashed, 3)
+[upBear, upBull, newBearUp, newBullUp, upNeed] = smUp.step(pcId, pcQ, showSMT and ssmtUp, bDraw, pcTag, line.style_dashed, 2)
 
 alertcondition(newBearSmt, "Bearish SSMT", "Bearish SSMT (chart cycle) on {{ticker}}")
 alertcondition(newBullSmt, "Bullish SSMT", "Bullish SSMT (chart cycle) on {{ticker}}")
@@ -709,7 +726,7 @@ bgcolor(showBias and biasBg ? (bias == 1 ? color.new(biasBullC, 92) : bias == -1
 
 bool biasChanged = bias != nz(bias[1]) and bar_index > 0
 if showBias and biasMarks and biasChanged and bias != 0 and bDraw
-    label.new(bar_index, bias == 1 ? low : high, bias == 1 ? "BUYS" : "SELLS", color = bias == 1 ? biasBullC : biasBearC, style = bias == 1 ? label.style_label_up : label.style_label_down, textcolor = color.white, size = size.tiny)
+    regLb(label.new(time, bias == 1 ? low : high, bias == 1 ? "BUYS" : "SELLS", color = bias == 1 ? biasBullC : biasBearC, style = bias == 1 ? label.style_label_up : label.style_label_down, xloc = xloc.bar_time, textcolor = color.white, size = size.tiny))
 
 alertcondition(biasChanged and bias == 1, "Bias turned bullish", "Quarterly Theory bias turned BULLISH on {{ticker}}: look for buys")
 alertcondition(biasChanged and bias == -1, "Bias turned bearish", "Quarterly Theory bias turned BEARISH on {{ticker}}: look for sells")
@@ -757,7 +774,7 @@ if showSetups and not na(chartKey)
         if sellSetup or buySetup
             lastSigK := parentKey
             if bDraw
-                label.new(bar_index, sellSetup ? high : low, sellSetup ? "SELL" : "BUY", color = sellSetup ? biasBearC : biasBullC, style = sellSetup ? label.style_label_down : label.style_label_up, textcolor = color.white, size = size.small, tooltip = pendWhy + (sellSetup ? ". Confirmed: close below the SSMT candle low " : ". Confirmed: close above the SSMT candle high ") + fmtP(pendLvl))
+                regLb(label.new(time, sellSetup ? high : low, sellSetup ? "SELL" : "BUY", color = sellSetup ? biasBearC : biasBullC, style = sellSetup ? label.style_label_down : label.style_label_up, xloc = xloc.bar_time, textcolor = color.white, size = size.small, tooltip = pendWhy + (sellSetup ? ". Confirmed: close below the SSMT candle low " : ". Confirmed: close above the SSMT candle high ") + fmtP(pendLvl)))
             pend := 0
 
 alertcondition(sellSetup, "SELL setup", "Quarterly Theory SELL setup on {{ticker}}")
@@ -773,7 +790,9 @@ sideCol(int sd) =>
 if barstate.islast and showBias
     color bCol = bias == 1 ? biasBullC : bias == -1 ? biasBearC : color.gray
     table.cell(biasTbl, 0, 0, "BIAS", text_color = color.white, text_size = size.small)
-    table.cell(biasTbl, 1, 0, bias == 1 ? "BULLISH - look for buys" : bias == -1 ? "BEARISH - look for sells" : "NEUTRAL - wait", text_color = color.white, bgcolor = color.new(bCol, 30), text_size = size.small)
+    table.cell(biasTbl, 1, 0, (bias == 1 ? "BULLISH - look for buys" : bias == -1 ? "BEARISH - look for sells" : "NEUTRAL - wait") + (compactUI ? "  (" + (score > 0 ? "+" : "") + str.tostring(score) + ")" : ""), text_color = color.white, bgcolor = color.new(bCol, 30), text_size = size.small, tooltip = "Score " + str.tostring(score) + " of 5. Turn off 'Clean labels' to see each check.")
+if barstate.islast and showBias and not compactUI
+    color bCol = bias == 1 ? biasBullC : bias == -1 ? biasBearC : color.gray
     table.cell(biasTbl, 0, 1, (na(p1.toNm) ? p1Fallback : p1.toNm) + " " + fmtP(p1.toPx), text_color = color.silver, text_size = size.small)
     table.cell(biasTbl, 1, 1, sideTxt(s1), text_color = sideCol(s1), text_size = size.small)
     table.cell(biasTbl, 0, 2, oneTO ? "-" : (na(p2.toNm) ? p2Fallback : p2.toNm) + " " + fmtP(p2.toPx), text_color = color.silver, text_size = size.small)
@@ -790,3 +809,46 @@ if barstate.islast and showBias
     table.cell(biasTbl, 1, 5, upTxt, text_color = sideCol(s5), text_size = size.small)
     table.cell(biasTbl, 0, 6, "Score", text_color = color.silver, text_size = size.small)
     table.cell(biasTbl, 1, 6, (score > 0 ? "+" : "") + str.tostring(score) + " of 5 (needs +/-2)", text_color = bCol, text_size = size.small)
+
+// ───────────────────────────── Declutter: clear old drawings ─────────────────────────────
+
+var array<int> cycStarts = array.new<int>()
+
+pruneOld(int cutoff) =>
+    int i = 0
+    while i < gLines.size()
+        line l = gLines.get(i)
+        if l.get_x2() < cutoff
+            l.delete()
+            gLines.remove(i)
+        else
+            i += 1
+    i := 0
+    while i < gLabels.size()
+        label lb = gLabels.get(i)
+        if lb.get_x() < cutoff
+            lb.delete()
+            gLabels.remove(i)
+        else
+            i += 1
+    i := 0
+    while i < gBoxes.size()
+        box b = gBoxes.get(i)
+        if b.get_right() < cutoff
+            b.delete()
+            gBoxes.remove(i)
+        else
+            i += 1
+
+if keepCyc > 0 and not na(bId) and (na(bId[1]) or bId != bId[1])
+    cycStarts.push(time)
+    if cycStarts.size() > keepCyc
+        pruneOld(cycStarts.get(cycStarts.size() - keepCyc))
+        cycStarts.shift()
+// Keep the registries from growing past TradingView's drawing limits
+if gLines.size() > 500
+    gLines.shift()
+if gLabels.size() > 500
+    gLabels.shift()
+if gBoxes.size() > 500
+    gBoxes.shift()
